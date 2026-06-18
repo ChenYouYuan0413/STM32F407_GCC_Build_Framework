@@ -1,0 +1,172 @@
+# STM32F407 GCC Build Framework — Makefile.common
+# ===============================================
+# 子项目 Makefile 只需设置以下几个变量，然后 include 本文件：
+#
+#   PROJECT  = MyProject           # （必填）项目名
+#   USER     = ./USER/Template/src # （必填）用户代码路径
+#   HSE_VALUE ?= 8000000           # （可选）外部晶振 Hz，默认 8MHz
+#   BUILD    ?= debug              # （可选）debug 或 release
+#
+#   include ../stm32f407-gcc-framework/Makefile.common
+
+# === 框架目录（自动推导或手动覆盖） ===
+FRAMEWORK_DIR ?= $(realpath $(dir $(lastword $(MAKEFILE_LIST))))
+FRAMEWORK_DIR := $(FRAMEWORK_DIR:/=)
+
+# === 默认值 ===
+PROJECT   ?= STM32F407_Project
+USER      ?= ./src
+HSE_VALUE ?= 8000000
+BUILD     ?= debug
+
+# === 工具链 ===
+CC      = arm-none-eabi-gcc
+AS      = arm-none-eabi-gcc -x assembler-with-cpp
+SZ      = arm-none-eabi-size
+
+# === CPU 选项 ===
+CPU       = -mcpu=cortex-m4
+FPU       = -mfpu=fpv4-sp-d16
+FLOAT-ABI = -mfloat-abi=hard
+MCU       = $(CPU) -mthumb $(FPU) $(FLOAT-ABI)
+
+# === 宏定义 ===
+DEFS = \
+  -DSTM32F40_41xxx \
+  -DUSE_STDPERIPH_DRIVER \
+  -DHSE_VALUE=$(HSE_VALUE)U
+
+# === Include 路径 ===
+INC = \
+  -I$(FRAMEWORK_DIR)/CORE \
+  -I$(FRAMEWORK_DIR)/FWLIB/inc \
+  -I$(USER)
+
+# === 自动发现源码 ===
+ASM_SRC = $(FRAMEWORK_DIR)/CORE/startup_stm32f407xx_gcc.s
+
+# 所有 FWLIB 源码
+FWLIB_ALL = $(wildcard $(FRAMEWORK_DIR)/FWLIB/src/*.c)
+
+# 排除仅适配其他 STM32F4 变体的文件（F407 = STM32F40_41xxx 不需要这些）
+FWLIB_EXCLUDE = \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_fmc.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_dma2d.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_ltdc.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_sai.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_dsi.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_spdifrx.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_qspi.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_lptim.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_cec.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_dfsdm.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_fmpi2c.c \
+  $(FRAMEWORK_DIR)/FWLIB/src/stm32f4xx_flash_ramfunc.c
+
+FWLIB_SRC = $(filter-out $(FWLIB_EXCLUDE),$(FWLIB_ALL))
+
+C_SRC = \
+  $(wildcard $(USER)/*.c) \
+  $(FWLIB_SRC) \
+  $(FRAMEWORK_DIR)/syscalls.c
+
+# === 输出目录 ===
+BUILD_DIR  = build/$(BUILD)
+
+# 将 C_SRC 中的绝对路径映射到 BUILD_DIR 中的 .o
+OBJS  = $(patsubst $(FRAMEWORK_DIR)/%.s, $(BUILD_DIR)/%.o, $(ASM_SRC))
+OBJS += $(patsubst $(FRAMEWORK_DIR)/%.c, $(BUILD_DIR)/%.o, $(filter $(FRAMEWORK_DIR)/%,$(C_SRC)))
+OBJS += $(patsubst $(USER)/%.c,        $(BUILD_DIR)/%.o, $(filter $(USER)/%,$(C_SRC)))
+OBJS := $(sort $(OBJS))
+
+# === 链接脚本 ===
+LDSCRIPT = $(FRAMEWORK_DIR)/STM32F407VGTX_FLASH.ld
+
+# === 编译选项 ===
+ifeq ($(BUILD),debug)
+  OPT_FLAGS  = -O0 -g3
+  DBG_DEFS   = -DDEBUG
+else
+  OPT_FLAGS  = -Os -g0
+  DBG_DEFS   = -DNDEBUG
+endif
+
+CFLAGS  = $(MCU) $(DEFS) $(DBG_DEFS) $(INC) \
+  -Wall -Wextra -Wshadow \
+  $(OPT_FLAGS) \
+  -ffunction-sections -fdata-sections \
+  -fno-common \
+  -ffreestanding \
+  -std=gnu11
+
+ASFLAGS = $(MCU) $(DEFS) $(DBG_DEFS) $(INC) \
+  -Wall -g3 \
+  -Wa,--gdwarf-2
+
+LDFLAGS = $(MCU) -T$(LDSCRIPT) \
+  -nostdlib \
+  -Wl,-Map=$(BUILD_DIR)/$(PROJECT).map,--cref \
+  -Wl,--gc-sections \
+  -lgcc
+
+# === 目标 ===
+.PHONY: all clean debug release flash debug-server info
+
+all: $(BUILD_DIR)/$(PROJECT).elf
+	@echo ""
+	@echo "=== Build: $(BUILD)  Project: $(PROJECT) ==="
+	$(SZ) $<
+	@echo "Output: $<"
+
+debug: BUILD=debug
+debug: all
+
+release: BUILD=release
+release: all
+
+$(BUILD_DIR):
+	mkdir -p $(BUILD_DIR)
+
+# 链接 .elf
+$(BUILD_DIR)/$(PROJECT).elf: $(OBJS) | $(BUILD_DIR)
+	$(CC) $(LDFLAGS) $(OBJS) -o $@
+
+# 框架中的 .s 启动文件
+$(BUILD_DIR)/%.o: $(FRAMEWORK_DIR)/%.s | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(AS) $(ASFLAGS) -c $< -o $@
+
+# 框架中的 .c 文件（FWLIB 等）
+$(BUILD_DIR)/%.o: $(FRAMEWORK_DIR)/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# 用户代码 .c 文件
+$(BUILD_DIR)/%.o: $(USER)/%.c | $(BUILD_DIR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+# 清理
+clean:
+	rm -rf build
+
+# 烧录（通过框架中的 openocd.cfg）
+flash: all
+	openocd -f $(FRAMEWORK_DIR)/openocd.cfg \
+	        -c "program $(BUILD_DIR)/$(PROJECT).elf verify reset exit"
+
+# 启动 OpenOCD 调试服务器
+debug-server:
+	openocd -f $(FRAMEWORK_DIR)/openocd.cfg
+
+# 信息
+info:
+	@echo "FRAMEWORK_DIR : $(FRAMEWORK_DIR)"
+	@echo "PROJECT       : $(PROJECT)"
+	@echo "USER          : $(USER)"
+	@echo "BUILD         : $(BUILD)"
+	@echo "HSE_VALUE     : $(HSE_VALUE)"
+	@echo "CC            : $(CC)"
+	@echo "MCU           : $(MCU)"
+	@echo "INC           : $(INC)"
+	@echo "C_SRC         : $(C_SRC)"
