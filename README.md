@@ -2,6 +2,8 @@
 
 ARM GCC 构建框架，一套 Makefile 复用所有 STM32F407 标准外设库工程。支持 Keil MDK 工程零修改迁移。
 
+> **示例项目**：[STM32F407_GCC_EXAMPLE](https://github.com/ChenYouYuan0413/STM32F407_GCC_EXAMPLE) — 基于本框架的完整示例工程，包含 LED 闪烁、多类型变量测试、LinkScope 高速监控配置。
+
 ## 目录结构
 
 ```
@@ -85,6 +87,8 @@ openocd --version
 Linux 下框架路径推导和 macOS 一致，无需额外配置。
 
 ## 快速开始：接入新工程
+
+> 完整示例参考 [STM32F407_GCC_EXAMPLE](https://github.com/ChenYouYuan0413/STM32F407_GCC_EXAMPLE)
 
 一个 Keil 标准外设库工程的典型结构：
 
